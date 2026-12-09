@@ -6,25 +6,12 @@
 // 출력: 학부모님께 보내는 400자 이내 카카오톡 상담 메시지 초안 (원장님이 직접 쓴 듯한 따뜻한 말투)
 // 원칙: 원장님이 적지 않은 사실은 지어내지 않는다. 최종 발송은 원장님 승인 후에만.
 // =====================================================================
-const Anthropic = require('@anthropic-ai/sdk');
+const ai = require('./providers'); // AI 회사·모델·시간제한·대체 모델은 src/ai/models.js
 const { maskPII } = require('../lib/security');
 const { feedbackLine } = require('./feedback');
 const { courseLine } = require('../lib/curriculum');
 
-// 시간제한 45초(AI_REPORT_TIMEOUT_MS). 실패하면 아래에서 기본 모델로 한 번만 더 시도한다.
-const anthropicClient = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY,
-  timeout: Number(process.env.AI_REPORT_TIMEOUT_MS || 45000), maxRetries: 0 });
-// 리포트용 모델(AI_REPORT_MODEL)이 안 되면(모델 이름 오류·권한·과부하) 학생 질문창에서 쓰는 기본 모델로 한 번 더 시도
-const FALLBACK_MODEL = process.env.AI_MODEL || 'claude-haiku-4-5-20251001';
-const anthropic = { messages: { create: async (args) => {
-  try { return await anthropicClient.messages.create(args); }
-  catch (e) {
-    if (args.model === FALLBACK_MODEL || e.status === 401 || /credit|balance|billing/i.test(String(e.message))) throw e;
-    console.error('[ai] 모델', args.model, '실패 → 기본 모델로 재시도:', e.status, String(e.message).slice(0, 200));
-    return anthropicClient.messages.create({ ...args, model: FALLBACK_MODEL });
-  }
-} } };
-const MODEL = process.env.AI_REPORT_MODEL || process.env.AI_MODEL || 'claude-haiku-4-5-20251001';
+// 시간제한 45초, 리포트용 모델이 안 되면 기본 모델로 한 번 더 — 설정은 src/ai/models.js 'counsel'
 
 const MAX_CHARS = Number(process.env.COUNSEL_MAX_CHARS || 400); // 원장님 요청: 학부모님이 카톡 한 화면에 읽을 수 있게 400자 이내
 const MAX_GEN_PER_NOTE = 5;                                       // 학생 1명·1주 재생성 한도 (비용 상한)
@@ -138,22 +125,21 @@ async function generateCounsel({ academy, student, note, stats, course }) {
   if (!note.progress.trim() && !note.attitude.trim()) {
     throw Object.assign(new Error('학습 상태나 수업 태도 중 하나는 적어 주세요.'), { status: 400 });
   }
-  const res = await anthropic.messages.create({
-    model: MODEL,
-    max_tokens: 700,
+  const res = await ai.complete('counsel', {
+    maxTokens: 700,
     temperature: 0.7,
     system: buildCounselPrompt({ academy, student, note, stats, course }),
     messages: [{ role: 'user', content: '이번 주 상담글 초안을 써 주세요.' }],
   });
-  let text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+  let text = res.text.trim();
   // 400자를 넘기면 한 번만 줄여 달라고 다시 부탁 (원장님 말투·사실은 그대로)
   if ([...text].length > MAX_CHARS) {
-    const short = await anthropic.messages.create({
-      model: MODEL, max_tokens: 700, temperature: 0.3,
+    const short = await ai.complete('counsel', {
+      maxTokens: 700, temperature: 0.3,
       system: `아래 학부모님 카톡 글을 공백 포함 ${MAX_CHARS - 30}자 이내로 줄인다. 원장님 1인칭 말투와 따뜻한 느낌, 구체적인 장면, 사실은 그대로 두고 덜 중요한 문장만 뺀다. 새로운 사실을 넣지 않는다. 본문만 출력.`,
       messages: [{ role: 'user', content: text }],
     });
-    const t2 = short.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+    const t2 = short.text.trim();
     if (t2 && [...t2].length < [...text].length) text = t2;
   }
   return { text, warnings: reviewCounsel(text, note) };

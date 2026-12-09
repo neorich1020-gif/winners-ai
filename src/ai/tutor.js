@@ -1,13 +1,10 @@
-// 학생 질문 1건 처리: 사전필터 → 프롬프트 구성 → Claude 호출(글 + 사진) → 사후검사 → 저장
-const Anthropic = require('@anthropic-ai/sdk');
+// 학생 질문 1건 처리: 사전필터 → 프롬프트 구성 → AI 호출(글 + 사진) → 사후검사 → 저장
+// AI 회사·모델은 src/ai/models.js 에서 정하고, 호출은 공통 연결 장치(providers)를 거친다.
+const ai = require('./providers');
 const { buildSystemPrompt, preFilter, parseModelOutput, postCheck, extractSummary } = require('./prompt');
 const { maskPII } = require('../lib/security');
 const { getPlan, consumePhoto } = require('../lib/plans');
 
-// 시간제한: 기본 25초(AI_TIMEOUT_MS), 실패 시 SDK가 1번만 다시 시도 → 학생이 최대 약 50초 이상 기다리지 않게
-const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY,
-  timeout: Number(process.env.AI_TIMEOUT_MS || 25000), maxRetries: Number(process.env.AI_MAX_RETRIES ?? 1) });
-const MODEL = process.env.AI_MODEL || 'claude-haiku-4-5-20251001'; // Haiku 4.5도 사진(Vision) 입력 지원
 
 // ---- 사진 검증 ----
 // 휴대폰에서 긴 변 1568px JPEG로 줄여 보내므로 보통 0.3~0.8MB. 서버는 4MB까지만 받는다(Claude 한도 10MB보다 보수적).
@@ -114,7 +111,7 @@ async function answer(dbOrClient, { academy, cls, student, sessionId, text, want
     });
   }
 
-  // ---------- ② Claude 호출 (DB 연결 없음) ----------
+  // ---------- ② AI 호출 (DB 연결 없음) ----------
   const NEW_ID = '__new__';
   const history = [...ctx.history, { id: NEW_ID, role: 'student', content }];
   const lastImg = img ? { message_id: NEW_ID, media_type: img.mediaType, data: img.buf } : ctx.lastImg;
@@ -123,19 +120,19 @@ async function answer(dbOrClient, { academy, cls, student, sessionId, text, want
     const body = h.content.replace(/^\[사진\] /, '');
     if (lastImg && String(h.id) === String(lastImg.message_id)) {
       return { role, content: [
-        { type: 'image', source: { type: 'base64', media_type: lastImg.media_type, data: lastImg.data.toString('base64') } },
+        { type: 'image', mediaType: lastImg.media_type, data: lastImg.data.toString('base64') },
         { type: 'text', text: body },
       ] };
     }
     return { role, content: body };
   });
-  // Claude 대화는 학생(user) 차례로 시작해야 한다 → 잘린 기록의 앞쪽 AI 답변 제거
+  // AI 대화는 학생(user) 차례로 시작해야 한다 → 잘린 기록의 앞쪽 AI 답변 제거
   while (msgs.length && msgs[0].role !== 'user') msgs.shift();
   // 잘려서 사진이 빠졌다면 첫 질문 앞에 사진을 다시 붙임
   if (lastImg && !msgs.some((m) => Array.isArray(m.content))) {
     const first = msgs[0];
     first.content = [
-      { type: 'image', source: { type: 'base64', media_type: lastImg.media_type, data: lastImg.data.toString('base64') } },
+      { type: 'image', mediaType: lastImg.media_type, data: lastImg.data.toString('base64') },
       { type: 'text', text: typeof first.content === 'string' ? first.content : '' },
     ];
   }
@@ -148,14 +145,13 @@ async function answer(dbOrClient, { academy, cls, student, sessionId, text, want
   const GIVE_UP = /(모르겠|몰라|포기|어려워|못\s*풀|막혔|(완성\s*)?풀이\s*(좀\s*)?(보여|알려|줘)|답\s*(좀\s*)?(보여|알려))/;
   const forceSolution = solutionUnlocked && wantSolution;            // 버튼: AI 표시와 상관없이 완성 풀이로 처리
   const stuck = solutionUnlocked && (wantSolution || GIVE_UP.test(clean));
-  const res = await anthropic.messages.create({
-    model: MODEL,
-    max_tokens: keyHint ? 1200 : 600,   // 핵심 힌트형은 3칸(퀴즈·흐름·단서) + 요약을 쓰므로 길게
+  const res = await ai.complete('tutor', {
+    maxTokens: keyHint ? 1200 : 600,   // 핵심 힌트형은 3칸(퀴즈·흐름·단서) + 요약을 쓰므로 길게
     temperature: 0.4,
     system: buildSystemPrompt({ academy, cls, student, materials: ctx.materials, hintLevel, hasImage: !!lastImg, solutionUnlocked, forceSolution }),
     messages: msgs,
   });
-  const raw = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  const raw = res.text;
   const { summary } = extractSummary(raw);
   // 정답 노출 검사: 핵심 힌트형은 학생이 직접 쓴 답·풀이·오답노트(숫자·식·사진)를 확인하는 [CHECK] 답변에서만 정답을 말해도 된다.
   // "최종 풀이 적어 주세요"처럼 학생 풀이 없이 [CHECK]로 완성 풀이를 주는 경우는 막는다.
