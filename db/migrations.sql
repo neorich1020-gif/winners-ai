@@ -129,3 +129,57 @@ DO $$ BEGIN
     GRANT SELECT, INSERT, UPDATE, DELETE ON teacher_classes TO batch_user;
   END IF;
 END $$;
+
+-- =====================================================================
+-- AI 사용량·비용 기록 (2026-12, ai-usage-log)
+-- AI를 한 번 부를 때마다(재시도·대체 모델 포함) 1줄. 같은 요청은 request_id로 묶고,
+-- (request_id, attempt)가 같으면 다시 저장하지 않아 비용이 두 번 집계되지 않는다.
+-- 질문·답변 원문, 학생 이름·연락처·사진, 오류 원문, API 키는 저장하지 않는다.
+-- 기존 표는 바꾸지 않는다. 되돌리기: DROP TABLE ai_calls;
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS ai_calls (
+  id                 BIGSERIAL PRIMARY KEY,
+  request_id         UUID        NOT NULL,              -- 같은 요청(재시도·대체 모델 포함)을 묶는 번호
+  attempt            SMALLINT    NOT NULL CHECK (attempt >= 1), -- 1 = 첫 시도, 2 이상 = 재시도·대체 모델
+  academy_id         UUID        REFERENCES academies(id) ON DELETE CASCADE,
+  task               TEXT        NOT NULL,              -- tutor(질문창) | feedback(첨삭) | counsel(상담글)
+  provider           TEXT        NOT NULL,              -- anthropic …
+  model              TEXT        NOT NULL,
+  prompt_version     TEXT,
+  is_fallback        BOOLEAN     NOT NULL DEFAULT false, -- 대체 모델로 부른 시도
+  ok                 BOOLEAN     NOT NULL,
+  error_type         TEXT,                              -- timeout auth billing not_found rate_limit overloaded server bad_request network other
+  http_status        SMALLINT,
+  input_tokens       INTEGER,                           -- NULL = 모름 (실패한 시도 등)
+  output_tokens      INTEGER,
+  cache_write_tokens INTEGER,
+  cache_read_tokens  INTEGER,
+  usage_extra        JSONB,                             -- 공급자별 추가 사용량(숫자·짧은 값만)
+  cost_usd           NUMERIC(12,6),                     -- 추정 비용(달러). NULL = 미확인 (0으로 적지 않음)
+  cost_status        TEXT        NOT NULL CHECK (cost_status IN ('estimated','unknown')),
+  price_version      TEXT,                              -- 계산에 쓴 단가표 버전 (src/ai/pricing.js)
+  latency_ms         INTEGER     NOT NULL,
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (request_id, attempt),
+  CHECK ((cost_status = 'estimated') = (cost_usd IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS ai_calls_academy_time_idx ON ai_calls (academy_id, created_at);
+CREATE INDEX IF NOT EXISTS ai_calls_time_idx ON ai_calls (created_at);
+ALTER TABLE ai_calls ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename='ai_calls' AND policyname='tenant_isolation') THEN
+    CREATE POLICY tenant_isolation ON ai_calls
+      USING (academy_id = NULLIF(current_setting('app.academy_id', true), '')::uuid);
+  END IF;
+END $$;
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='app_user') THEN
+    REVOKE ALL ON ai_calls FROM app_user;
+    GRANT SELECT ON ai_calls TO app_user;                  -- 웹 요청: 자기 학원 기록 조회만
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='batch_user') THEN
+    REVOKE ALL ON ai_calls FROM batch_user;
+    GRANT SELECT, INSERT, DELETE ON ai_calls TO batch_user; -- 기록·보관기간 삭제
+    GRANT USAGE, SELECT ON SEQUENCE ai_calls_id_seq TO batch_user;
+  END IF;
+END $$;

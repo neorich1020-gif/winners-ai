@@ -161,14 +161,14 @@ const TOOLS = {
   },
 };
 
-async function callModel(system, tool, userContent) {
+async function callModel(system, tool, userContent, ctx) {
   const res = await ai.complete('feedback', {
     maxTokens: 1500,
     temperature: 0.2,
     system,
     tool: { name: tool.name, description: tool.description, schema: tool.input_schema },
     messages: [{ role: 'user', content: userContent }],
-  });
+  }, { academyId: ctx?.academy?.id });
   if (!res.toolInput) throw Object.assign(new Error('첨삭 결과를 만들지 못했어요. 잠시 뒤 다시 해 줘!'), { status: 502 });
   return res.toolInput;
 }
@@ -306,7 +306,7 @@ async function createReview(dbOrClient, ctx, { text, image, subject: requested }
 
   // ② AI (DB 연결 없음)
   const out = await callModel(firstPrompt(subject, ctx), TOOLS[`${subject}_first`],
-    userContent(img, typed, subject === 'english' ? '학생이 쓴 영어 글' : '학생이 푼 수학 풀이'));
+    userContent(img, typed, subject === 'english' ? '학생이 쓴 영어 글' : '학생이 푼 수학 풀이'), ctx);
 
   // 읽을 수 없음/주제 밖 → 아무것도 저장하지 않고 안내 (횟수 차감도 없음)
   if (!out.readable) throw Object.assign(new Error('글씨가 잘 안 보여. 밝은 곳에서 글이 화면에 꽉 차게 다시 찍어 줄래?'), { status: 422, code: 'UNREADABLE' });
@@ -370,7 +370,7 @@ async function retryReview(dbOrClient, ctx, id, { text, image }) {
 
   // ② AI (DB 연결 없음)
   const out = await callModel(retryPrompt(before.subject, ctx, before), TOOLS[`${before.subject}_retry`],
-    userContent(img, typed, before.subject === 'english' ? '학생이 고쳐 쓴 글' : '학생이 다시 푼 풀이'));
+    userContent(img, typed, before.subject === 'english' ? '학생이 고쳐 쓴 글' : '학생이 다시 푼 풀이'), ctx);
   if (!out.readable) throw Object.assign(new Error('글씨가 잘 안 보여. 다시 찍어 줄래?'), { status: 422, code: 'UNREADABLE' });
 
   // ③ 저장: 다시 잠가서 읽고, 그사이 다른 확인이 먼저 끝났으면 중복 처리하지 않음

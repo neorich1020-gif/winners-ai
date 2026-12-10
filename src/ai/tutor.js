@@ -150,7 +150,7 @@ async function answer(dbOrClient, { academy, cls, student, sessionId, text, want
     temperature: 0.4,
     system: buildSystemPrompt({ academy, cls, student, materials: ctx.materials, hintLevel, hasImage: !!lastImg, solutionUnlocked, forceSolution }),
     messages: msgs,
-  });
+  }, { academyId: academy.id });
   const raw = res.text;
   const { summary } = extractSummary(raw);
   // 정답 노출 검사: 핵심 힌트형은 학생이 직접 쓴 답·풀이·오답노트(숫자·식·사진)를 확인하는 [CHECK] 답변에서만 정답을 말해도 된다.

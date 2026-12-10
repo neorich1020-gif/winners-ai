@@ -17,7 +17,8 @@ Object.assign(process.env, {
 
 // ---- 가짜 AI: 지정한 시간만큼 늦게 답하고, 'TIMEOUT'이 들어오면 시간 초과 오류 ----
 let AI_DELAY = 0;
-class APIConnectionTimeoutError extends Error { constructor() { super('Request timed out.'); this.name = 'APIConnectionTimeoutError'; } }
+// 실제 SDK와 같게: name은 'Error' 그대로, 종류는 클래스 이름으로만 알 수 있음
+class APIConnectionTimeoutError extends Error { constructor() { super('Request timed out.'); } }
 const Module = require('module');
 const origLoad = Module._load;
 Module._load = function (req, ...rest) {
@@ -71,7 +72,8 @@ const alive = async () => (await client()('GET', '/healthz')).status === 200;
 
   console.log('\n── 0. AI 시간제한 설정 ──');
   const tutorOpts = (global.aiOpts || []).find((o) => o.timeout === 25000);
-  ok(!!tutorOpts && tutorOpts.maxRetries === 1, '학생 질문 AI: 25초 제한, 재시도 1번', global.aiOpts);
+  // 재시도는 SDK가 아니라 연결 장치(src/ai/providers)가 직접 해서, 재시도 1번 1번이 사용량 기록에 남는다
+  ok(!!tutorOpts && tutorOpts.maxRetries === 0 && require('../src/ai/models').taskConfig('tutor').retries === 1, '학생 질문 AI: 25초 제한, 재시도 1번(연결 장치가 직접)', global.aiOpts);
   ok((global.aiOpts || []).filter((o) => o.timeout === 45000 && o.maxRetries === 0).length >= 2, '첨삭·상담글 AI: 45초 제한 (+기본 모델로 1번 더)');
 
   console.log('\n── 1. 잘못된 입력에도 서버 유지 ──');

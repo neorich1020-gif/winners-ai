@@ -562,4 +562,55 @@ r.delete('/teachers/:id', auth, ownerOnly, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// ---------- AI 사용량·추정 비용 (원장만) ----------
+// GET /ai-usage?from=YYYY-MM-DD&to=YYYY-MM-DD&by=day|month|task|model   (기간 기본: 이번 달, 한국 시간)
+// 비용은 단가표로 계산한 '추정'이며, 사용량을 알 수 없는 시도는 0원이 아니라 '미확인' 건수로 따로 센다.
+// 모델별로 볼 때는 대체 모델로 넘어간 요청이 두 모델에 모두 잡힐 수 있다(시도는 겹치지 않음).
+const USAGE_KEYS = {
+  day: "to_char(created_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD')",
+  month: "to_char(created_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM')",
+  task: 'task',
+  model: "provider || ':' || model",
+};
+const ymd = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? v : null);
+r.get('/ai-usage', auth, ownerOnly, async (req, res, next) => {
+  try {
+    const by = USAGE_KEYS[req.query.by] ? req.query.by : 'day';
+    const kst = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+    const from = ymd(req.query.from) || `${kst.slice(0, 8)}01`;
+    const to = ymd(req.query.to) || kst;
+    if (to < from) return res.status(400).json({ error: '기간을 다시 확인해 주세요' });
+    const sql = (key) => `
+      WITH a AS (
+        SELECT * FROM ai_calls
+         WHERE academy_id = $1
+           AND created_at >= ($2::date)::timestamp AT TIME ZONE 'Asia/Seoul'
+           AND created_at <  ($3::date + 1)::timestamp AT TIME ZONE 'Asia/Seoul'),
+      rq AS (SELECT request_id, bool_or(ok) AS ok FROM a GROUP BY request_id)
+      SELECT ${key} AS key,
+             count(DISTINCT a.request_id)::int                                   AS requests,
+             count(DISTINCT a.request_id) FILTER (WHERE NOT rq.ok)::int          AS failed_requests,
+             count(*)::int                                                       AS attempts,
+             count(*) FILTER (WHERE a.attempt > 1)::int                          AS retries,
+             count(*) FILTER (WHERE a.is_fallback)::int                          AS fallbacks,
+             COALESCE(sum(a.input_tokens), 0)::float8                            AS input_tokens,
+             COALESCE(sum(a.output_tokens), 0)::float8                           AS output_tokens,
+             COALESCE(sum(a.cache_write_tokens), 0)::float8                      AS cache_write_tokens,
+             COALESCE(sum(a.cache_read_tokens), 0)::float8                       AS cache_read_tokens,
+             round(COALESCE(sum(a.cost_usd), 0), 6)::float8                      AS cost_estimated_usd,
+             count(*) FILTER (WHERE a.cost_status = 'unknown')::int              AS cost_unknown_attempts,
+             round(avg(a.latency_ms) FILTER (WHERE a.ok))::int                   AS avg_latency_ms
+        FROM a JOIN rq USING (request_id)
+       GROUP BY 1 ORDER BY 1`;
+    const out = await T(req, async (c) => {
+      const rows = (await c.query(sql(USAGE_KEYS[by].replace(/\b(created_at|task|provider|model)\b/g, 'a.$1')), [req.user.aid, from, to])).rows;
+      const total = (await c.query(sql("'total'"), [req.user.aid, from, to])).rows[0] || {
+        key: 'total', requests: 0, failed_requests: 0, attempts: 0, retries: 0, fallbacks: 0, input_tokens: 0, output_tokens: 0,
+        cache_write_tokens: 0, cache_read_tokens: 0, cost_estimated_usd: 0, cost_unknown_attempts: 0, avg_latency_ms: null };
+      return { from, to, by, rows, total, note: '비용은 단가표 기준 추정치(달러)입니다. 실제 청구액은 AI 회사 콘솔이 기준입니다.' };
+    });
+    res.json(out);
+  } catch (e) { next(e); }
+});
+
 module.exports = r;

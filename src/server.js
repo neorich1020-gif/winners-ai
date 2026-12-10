@@ -112,7 +112,7 @@ app.use((err, req, res, _next) => {
     return res.status(503).json({ error: 'AI 선생님 연결이 잠깐 안 돼요. 잠시 후 다시 보내 줘!' });
   }
   // AI 응답이 시간제한(기본 25초)을 넘김 → 서버는 그대로, 학생에게는 다시 보내기 안내
-  if (/APIConnectionTimeout|APIConnectionError|AbortError/.test(String(err.name || err.constructor?.name || ''))) {
+  if (/APIConnectionTimeout|APIConnectionError|AbortError/.test(`${err.constructor?.name || ''} ${err.name || ''}`)) { // SDK 오류는 name이 'Error'라 생성자 이름도 본다
     return res.status(503).json({ error: req.path.startsWith('/api/director')
       ? 'AI 응답이 늦어요. 1~2분 뒤 다시 눌러 주세요.'
       : 'AI 선생님 답이 늦어지고 있어. 잠깐 뒤에 다시 보내 줘!' });
@@ -149,7 +149,10 @@ cron.schedule('30 3 * * *', () => once(1003, async () => {                      
       WHERE q.academy_id=a.id AND q.started_at < now() - make_interval(days => a.retention_days)`);
   // 질문 사진은 개인정보(이름·얼굴)가 찍힐 수 있어 7일만 보관
   const img = await batchPool.query("DELETE FROM question_images WHERE created_at < now() - interval '7 days'");
-  console.log('[retention] deleted sessions:', r.rowCount, 'photos:', img.rowCount);
+  // AI 사용량 기록: 원문·개인정보 없이 숫자만 있지만, 1년 비교에 필요한 13개월(400일)만 보관
+  const aiDays = Math.max(31, Number(process.env.AI_CALLS_RETENTION_DAYS || 400));
+  const ai = await batchPool.query('DELETE FROM ai_calls WHERE created_at < now() - make_interval(days => $1)', [aiDays]);
+  console.log('[retention] deleted sessions:', r.rowCount, 'photos:', img.rowCount, 'ai_calls:', ai.rowCount);
 }), TZ);
 
 const port = process.env.PORT || 8080;

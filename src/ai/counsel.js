@@ -130,7 +130,7 @@ async function generateCounsel({ academy, student, note, stats, course }) {
     temperature: 0.7,
     system: buildCounselPrompt({ academy, student, note, stats, course }),
     messages: [{ role: 'user', content: '이번 주 상담글 초안을 써 주세요.' }],
-  });
+  }, { academyId: academy.id });
   let text = res.text.trim();
   // 400자를 넘기면 한 번만 줄여 달라고 다시 부탁 (원장님 말투·사실은 그대로)
   if ([...text].length > MAX_CHARS) {
@@ -138,7 +138,7 @@ async function generateCounsel({ academy, student, note, stats, course }) {
       maxTokens: 700, temperature: 0.3,
       system: `아래 학부모님 카톡 글을 공백 포함 ${MAX_CHARS - 30}자 이내로 줄인다. 원장님 1인칭 말투와 따뜻한 느낌, 구체적인 장면, 사실은 그대로 두고 덜 중요한 문장만 뺀다. 새로운 사실을 넣지 않는다. 본문만 출력.`,
       messages: [{ role: 'user', content: text }],
-    });
+    }, { academyId: academy.id });
     const t2 = short.text.trim();
     if (t2 && [...t2].length < [...text].length) text = t2;
   }

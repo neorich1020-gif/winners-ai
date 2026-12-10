@@ -39,15 +39,15 @@ function taskConfig(task, env = process.env) {
     case 'tutor':
       // 25초 제한, 실패하면 같은 모델로 1번만 다시 시도 → 학생이 오래 기다리지 않게
       return { provider: 'anthropic', model: base, fallback: null,
-        timeoutMs: num(env.AI_TIMEOUT_MS, 25000), maxRetries: num(env.AI_MAX_RETRIES, 1), fallbackOnTimeout: false };
+        timeoutMs: num(env.AI_TIMEOUT_MS, 25000), retries: num(env.AI_MAX_RETRIES, 1), fallbackOnTimeout: false };
     case 'feedback':
       // 45초 제한. 실패하면 기본 모델로 1번 더. 시간 초과는 학생이 너무 오래 기다리므로 바로 안내
       return { provider: 'anthropic', model: env.AI_FEEDBACK_MODEL || report, fallback: { provider: 'anthropic', model: base },
-        timeoutMs: num(env.AI_FEEDBACK_TIMEOUT_MS, 45000), maxRetries: 0, fallbackOnTimeout: false };
+        timeoutMs: num(env.AI_FEEDBACK_TIMEOUT_MS, 45000), retries: 0, fallbackOnTimeout: false };
     case 'counsel':
       // 45초 제한. 원장님 화면 작업이라 시간 초과여도 기본 모델로 1번 더
       return { provider: 'anthropic', model: report, fallback: { provider: 'anthropic', model: base },
-        timeoutMs: num(env.AI_REPORT_TIMEOUT_MS, 45000), maxRetries: 0, fallbackOnTimeout: true };
+        timeoutMs: num(env.AI_REPORT_TIMEOUT_MS, 45000), retries: 0, fallbackOnTimeout: true };
     default:
       throw new Error(`알 수 없는 AI 기능: ${task}`);
   }
