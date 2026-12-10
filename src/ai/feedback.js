@@ -10,29 +10,14 @@
 //
 // 비용: 처음 첨삭만 1회 차감(라이트 월 30회), 고쳐 쓰기 확인은 차감하지 않음(학생당 최대 2번)
 // =====================================================================
-const Anthropic = require('@anthropic-ai/sdk');
+const ai = require('./providers'); // AI 회사·모델·시간제한·대체 모델은 src/ai/models.js
 const { maskPII } = require('../lib/security');
 const { toStudentText } = require('./prompt');
 const { getPlan, consumeFeedback } = require('../lib/plans');
 const { parseImage } = require('./tutor');
 
-// 시간제한: 첨삭은 손글씨 사진 + 상위 모델이라 45초(AI_FEEDBACK_TIMEOUT_MS). 재시도는 아래 '기본 모델로 한 번 더'가 맡는다.
-const anthropicClient = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY,
-  timeout: Number(process.env.AI_FEEDBACK_TIMEOUT_MS || 45000), maxRetries: 0 });
-// 리포트용 모델(AI_REPORT_MODEL)이 안 되면(모델 이름 오류·권한·과부하) 학생 질문창에서 쓰는 기본 모델로 한 번 더 시도
-const FALLBACK_MODEL = process.env.AI_MODEL || 'claude-haiku-4-5-20251001';
-const anthropic = { messages: { create: async (args) => {
-  try { return await anthropicClient.messages.create(args); }
-  catch (e) {
-    if (args.model === FALLBACK_MODEL || e.status === 401 || /credit|balance|billing/i.test(String(e.message))) throw e;
-    // 시간 초과는 다른 모델로 다시 해도 학생이 너무 오래 기다리게 되므로 바로 안내
-    if (/Timeout/.test(String(e.name || e.constructor?.name || ''))) throw e;
-    console.error('[ai] 모델', args.model, '실패 → 기본 모델로 재시도:', e.status, String(e.message).slice(0, 200));
-    return anthropicClient.messages.create({ ...args, model: FALLBACK_MODEL });
-  }
-} } };
+// 시간제한 45초, 실패하면 기본 모델로 한 번 더(시간 초과는 제외) — 설정은 src/ai/models.js 'feedback'
 // 손글씨 읽기가 중요해서 보고서용(상위) 모델을 기본으로 쓴다
-const MODEL = process.env.AI_FEEDBACK_MODEL || process.env.AI_REPORT_MODEL || process.env.AI_MODEL || 'claude-haiku-4-5-20251001';
 
 const GRADE = { elementary: '초등학생', middle: '중학생', high: '고등학생' };
 const MAX_TEXT = 3000;
@@ -177,23 +162,20 @@ const TOOLS = {
 };
 
 async function callModel(system, tool, userContent) {
-  const res = await anthropic.messages.create({
-    model: MODEL,
-    max_tokens: 1500,
+  const res = await ai.complete('feedback', {
+    maxTokens: 1500,
     temperature: 0.2,
     system,
-    tools: [tool],
-    tool_choice: { type: 'tool', name: tool.name },
+    tool: { name: tool.name, description: tool.description, schema: tool.input_schema },
     messages: [{ role: 'user', content: userContent }],
   });
-  const block = (res.content || []).find((b) => b.type === 'tool_use');
-  if (!block) throw Object.assign(new Error('첨삭 결과를 만들지 못했어요. 잠시 뒤 다시 해 줘!'), { status: 502 });
-  return block.input || {};
+  if (!res.toolInput) throw Object.assign(new Error('첨삭 결과를 만들지 못했어요. 잠시 뒤 다시 해 줘!'), { status: 502 });
+  return res.toolInput;
 }
 
 function userContent(img, text, label) {
   const parts = [];
-  if (img) parts.push({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.buf.toString('base64') } });
+  if (img) parts.push({ type: 'image', mediaType: img.mediaType, data: img.buf.toString('base64') });
   parts.push({ type: 'text', text: text ? `${label}:\n${text}` : `${label}은(는) 사진에 있어요.` });
   return parts;
 }
