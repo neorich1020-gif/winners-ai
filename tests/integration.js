@@ -12,9 +12,25 @@ Object.assign(process.env, {
   PII_HASH_KEY: crypto.randomBytes(32).toString('hex'), DRY_RUN: '1', ASK_PER_MINUTE: '100', FEEDBACK_PER_MINUTE: '100', FEEDBACK_PER_DAY: '100',
   KAKAO_TEMPLATE_WEEKLY: 'TPL_WEEKLY', KAKAO_TEMPLATE_COUNSEL: 'TPL_COUNSEL', SENDER_PHONE: '01020005369',
 });
-// 요일에 따라 '이번 주 상담 표'가 다음 주로 넘어가므로, 금요일 발송 이후(토·일)에 돌릴 때는
-// TEST_NOW=2026-10-07T03:00:00Z 처럼 같은 주의 평일로 서버 시계를 맞춰서 시험한다
-if (process.env.TEST_NOW) { const off = Date.parse(process.env.TEST_NOW) - Date.now(); const real = Date.now; Date.now = () => real() + off; }
+// ---- 시험 시계 ----
+// 요일에 따라 '이번 주 상담 표'가 다음 주로 넘어가므로(금요일 발송 이후 토·일), 서버 시계를 같은 주 평일로 옮겨 시험한다.
+// 단, DB는 기록 시각을 실제 시각(now())으로 남기므로 시계는 '실제 날짜와 같은 주(한국 시간 월~일)' 안에서만 옮길 수 있다.
+//   - TEST_NOW 없음: 평일이면 그대로, 토·일이면 그 주 금요일 낮 12시(한국 시간)로 자동 이동
+//   - TEST_NOW 지정: 같은 주가 아니면 결과가 틀어지므로 시험을 시작하지 않고 이유를 알려 준다
+{
+  const KST = 9 * 3600e3, DAY = 86400e3, real = Date.now();
+  const k = new Date(real + KST), dow = (k.getUTCDay() + 6) % 7; // 0=월 … 6=일
+  const monday = Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate() - dow) - KST;
+  let target = null;
+  if (process.env.TEST_NOW) {
+    target = Date.parse(process.env.TEST_NOW);
+    if (!(target >= monday && target < monday + 7 * DAY)) {
+      console.error(`TEST_NOW(${process.env.TEST_NOW})는 실제 날짜와 같은 주여야 해요. DB는 실제 시각으로 기록해서 다른 주로 옮기면 '이번 주 기록'이 비어 시험이 틀어져요. TEST_NOW를 빼고 실행하면 자동으로 맞춰요.`);
+      process.exit(2);
+    }
+  } else if (dow >= 5) target = monday + 4 * DAY + 3 * 3600e3; // 금요일 12:00 KST
+  if (target !== null) { const off = target - real, r = Date.now; Date.now = () => r() + off; console.log('[시험 시계]', new Date(target).toISOString()); }
+}
 // Render처럼 DB 계정이 하나뿐인 환경으로 시험: TEST_DB_URL=그 계정 주소
 if (process.env.TEST_DB_URL) { process.env.DATABASE_URL = process.env.TEST_DB_URL; delete process.env.DATABASE_URL_BATCH; }
 
