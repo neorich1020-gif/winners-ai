@@ -112,7 +112,7 @@ app.use((err, req, res, _next) => {
     return res.status(503).json({ error: 'AI 선생님 연결이 잠깐 안 돼요. 잠시 후 다시 보내 줘!' });
   }
   // AI 응답이 시간제한(기본 25초)을 넘김 → 서버는 그대로, 학생에게는 다시 보내기 안내
-  if (/APIConnectionTimeout|APIConnectionError|AbortError/.test(String(err.name || err.constructor?.name || ''))) {
+  if (/APIConnectionTimeout|APIConnectionError|AbortError/.test(`${err.constructor?.name || ''} ${err.name || ''}`)) { // SDK 오류는 name이 'Error'라 생성자 이름도 본다
     return res.status(503).json({ error: req.path.startsWith('/api/director')
       ? 'AI 응답이 늦어요. 1~2분 뒤 다시 눌러 주세요.'
       : 'AI 선생님 답이 늦어지고 있어. 잠깐 뒤에 다시 보내 줘!' });

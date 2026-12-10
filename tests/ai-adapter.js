@@ -8,7 +8,8 @@ const Module = require('module');
 const origLoad = Module._load;
 const clients = [], calls = [];
 let script = []; // 이번 호출들에 대한 가짜 결과 (함수면 throw 용)
-class APIConnectionTimeoutError extends Error { constructor() { super('Request timed out.'); this.name = 'APIConnectionTimeoutError'; } }
+// 실제 SDK와 같게: name은 'Error' 그대로, 종류는 클래스 이름으로만 알 수 있음
+class APIConnectionTimeoutError extends Error { constructor() { super('Request timed out.'); } }
 Module._load = function (req, ...rest) {
   if (req === '@anthropic-ai/sdk') {
     return class { constructor(opts) { clients.push(opts); this.messages = { create: async (args) => {

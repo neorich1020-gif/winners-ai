@@ -17,7 +17,8 @@ Object.assign(process.env, {
 
 // ---- 가짜 AI: 지정한 시간만큼 늦게 답하고, 'TIMEOUT'이 들어오면 시간 초과 오류 ----
 let AI_DELAY = 0;
-class APIConnectionTimeoutError extends Error { constructor() { super('Request timed out.'); this.name = 'APIConnectionTimeoutError'; } }
+// 실제 SDK와 같게: name은 'Error' 그대로, 종류는 클래스 이름으로만 알 수 있음
+class APIConnectionTimeoutError extends Error { constructor() { super('Request timed out.'); } }
 const Module = require('module');
 const origLoad = Module._load;
 Module._load = function (req, ...rest) {

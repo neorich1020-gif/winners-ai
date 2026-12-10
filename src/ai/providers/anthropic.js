@@ -44,6 +44,7 @@ async function call(client, { model, system, messages, maxTokens, temperature, t
 
 // 다른 모델로 다시 시도해도 소용없는 오류: 키 오류(401), 크레딧 부족
 const isFatal = (e) => e.status === 401 || /credit|balance|billing/i.test(String(e.message));
-const isTimeout = (e) => /Timeout/.test(String(e.name || e.constructor?.name || ''));
+// SDK 시간 초과 오류는 name이 그냥 'Error'이고 종류는 생성자 이름(APIConnectionTimeoutError)에 있다 → 둘 다 본다
+const isTimeout = (e) => /Timeout/.test(`${e?.constructor?.name || ''} ${e?.name || ''}`);
 
 module.exports = { name: 'anthropic', createClient, call, isFatal, isTimeout };
